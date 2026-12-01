@@ -1,8 +1,8 @@
 const crypto = require("crypto");
 const PURPOSES = {
-  listing: { presetEnv: "CLOUDINARY_IMAGE_UPLOAD_PRESET", folder: "listings" },
-  profile: { presetEnv: "CLOUDINARY_IMAGE_UPLOAD_PRESET", folder: "profiles" },
-  chat: { presetEnv: "CLOUDINARY_CHAT_UPLOAD_PRESET", folder: "chat" }
+  listing: { folder: "listings" },
+  profile: { folder: "profiles" },
+  chat: { folder: "chat" }
 };
 module.exports = async function handler(req, res) {
   res.setHeader("Cache-Control", "no-store");
@@ -48,14 +48,12 @@ module.exports = async function handler(req, res) {
       return res.status(401).json({ error: "Your sign-in could not be verified. Please sign in again." });
     }
     const uid = claims.sub;
-    const uploadPreset = process.env[config.presetEnv];
-    if (!uploadPreset) return res.status(503).json({ error: "The Cloudinary upload preset is not configured." });
     const folder = "helpingheart_marketplace/" + uid + "/" + config.folder;
     const timestamp = Math.floor(Date.now() / 1000);
-    const params = { folder, timestamp, upload_preset: uploadPreset };
+    const params = { folder, timestamp };
     const toSign = Object.keys(params).sort().map(key => key + "=" + params[key]).join("&");
     const signature = crypto.createHash("sha1").update(toSign + apiSecret).digest("hex");
-    return res.status(200).json({ cloudName, apiKey, timestamp, signature, folder, uploadPreset });
+    return res.status(200).json({ cloudName, apiKey, timestamp, signature, folder });
   } catch (error) {
     return res.status(500).json({ error: "Could not prepare the upload. Please try again." });
   }
