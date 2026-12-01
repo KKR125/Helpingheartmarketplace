@@ -14,8 +14,7 @@ module.exports = async function handler(req, res) {
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME;
   const apiKey = process.env.CLOUDINARY_API_KEY;
   const apiSecret = process.env.CLOUDINARY_API_SECRET;
-  const firebaseApiKey = process.env.FIREBASE_API_KEY;
-  if (!cloudName || !apiKey || !apiSecret || !firebaseApiKey) {
+  if (!cloudName || !apiKey || !apiSecret) {
     return res.status(503).json({ error: "Upload service is not configured yet. Ask the project administrator to finish setup." });
   }
   try {
@@ -24,12 +23,31 @@ module.exports = async function handler(req, res) {
     if (typeof idToken !== "string" || idToken.length < 100 || idToken.length > 5000 || !config) {
       return res.status(400).json({ error: "A valid sign-in and upload purpose are required." });
     }
-    const verifyResponse = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + encodeURIComponent(firebaseApiKey), {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idToken })
-    });
-    const verified = await verifyResponse.json();
-    const uid = verified && verified.users && verified.users[0] && verified.users[0].localId;
-    if (!verifyResponse.ok || !uid) return res.status(401).json({ error: "Your sign-in has expired. Please sign in again." });
+    const tokenParts = idToken.split(".");
+    if (tokenParts.length !== 3) return res.status(401).json({ error: "Please sign in again." });
+    const tokenHeader = JSON.parse(Buffer.from(tokenParts[0], "base64url").toString("utf8"));
+    const claims = JSON.parse(Buffer.from(tokenParts[1], "base64url").toString("utf8"));
+    const now = Math.floor(Date.now() / 1000);
+    if (tokenHeader.alg !== "RS256" || !tokenHeader.kid ||
+        claims.aud !== "helpingheartmarketplace" ||
+        claims.iss !== "https://securetoken.google.com/helpingheartmarketplace" ||
+        typeof claims.sub !== "string" || !claims.sub ||
+        !Number.isFinite(claims.exp) || claims.exp <= now ||
+        !Number.isFinite(claims.iat) || claims.iat > now + 60) {
+      return res.status(401).json({ error: "Your sign-in has expired. Please sign in again." });
+    }
+    const keyResponse = await fetch("https://www.googleapis.com/identitytoolkit/v3/relyingparty/publicKeys");
+    if (!keyResponse.ok) throw new Error("Could not retrieve Firebase signing certificates.");
+    const certs = await keyResponse.json();
+    const cert = certs[tokenHeader.kid];
+    if (!cert) return res.status(401).json({ error: "Your sign-in could not be verified. Please sign in again." });
+    const verifier = crypto.createVerify("RSA-SHA256");
+    verifier.update(tokenParts[0] + "." + tokenParts[1]);
+    verifier.end();
+    if (!verifier.verify(cert, Buffer.from(tokenParts[2], "base64url"))) {
+      return res.status(401).json({ error: "Your sign-in could not be verified. Please sign in again." });
+    }
+    const uid = claims.sub;
     const uploadPreset = process.env[config.presetEnv];
     if (!uploadPreset) return res.status(503).json({ error: "The Cloudinary upload preset is not configured." });
     const folder = "helpingheart_marketplace/" + uid + "/" + config.folder;
